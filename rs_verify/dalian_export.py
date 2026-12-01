@@ -17,6 +17,10 @@
   python -m rs_verify.dalian_export --project <PROJECT> --prepare-only
 正式（定时任务里跑）：
   python -m rs_verify.dalian_export --project <PROJECT>
+补导（对照组 + 新增地块，jinpu_control 生成）：用和正式导出同一条雷达轨道、同一个海面背景范围
+  python -m rs_verify.dalian_export --project <PROJECT> --geojson data/registry/dalian_jinpu/control/jinpu_extra.geojson \
+      --name jinpuext --rel-orbit 98 --not-before 2000-01-01T00:00:00+09:00
+  → Drive：jinpuext_activity_<年>.csv、jinpuext_s2_<年>.csv；任务记录 outputs/dalian_export/tasks_jinpuext.json
 """
 from __future__ import annotations
 
@@ -90,9 +94,10 @@ def wait_all(tasks: list[tuple[str, object]], poll_min: float, max_hours: float,
         time.sleep(poll_min * 60)
 
 
-def save_tasks(record: dict) -> None:
+def save_tasks(record: dict, name: str = AREA) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    (OUT / "tasks.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    fn = "tasks.json" if name == AREA else f"tasks_{name}.json"
+    (OUT / fn).write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def main() -> None:
@@ -107,11 +112,22 @@ def main() -> None:
     ap.add_argument("--max-hours", type=float, default=20.0, help="每个证人最多等多久")
     ap.add_argument("--prepare-only", action="store_true", help="只生成 jinpu_screen.geojson，不连 GEE")
     ap.add_argument("--skip-s1", action="store_true", help="雷达已导过，只导光学")
+    ap.add_argument("--geojson", default=None, help="直接导这个 GeoJSON（补导用，不重新生成筛查名单）")
+    ap.add_argument("--name", default=AREA, help="导出文件名前缀（补导用 jinpuext）")
+    ap.add_argument("--rel-orbit", type=int, default=None, help="指定雷达相对轨道（补导时与正式导出一致：98）")
+    ap.add_argument("--bg-geojson", default=str(SCREEN),
+                    help="雷达海面背景的统计范围取这个 GeoJSON 的外包框（补导时用正式名单，保证背景一致）")
     args = ap.parse_args()
+    name = args.name
 
-    gj = prepare_screen(Path(args.registry), SCREEN)
-    n = len(gj["features"])
-    log(f"筛查地块 {n} 块 → {SCREEN}")
+    if args.geojson:
+        gj = geo.load_geojson(args.geojson)
+        n = len(gj["features"])
+        log(f"[{name}] 补导 {n} 个多边形 ← {args.geojson}")
+    else:
+        gj = prepare_screen(Path(args.registry), SCREEN)
+        n = len(gj["features"])
+        log(f"筛查地块 {n} 块 → {SCREEN}")
     if args.prepare_only:
         return
     if too_early(args.not_before):
@@ -125,18 +141,23 @@ def main() -> None:
     from .gee_step2_activity import activity_table, add_water_fraction, pick_orbit, stats_region, to_ee_fc
 
     G.init(args.project)
-    record = {"area": AREA, "n_parcels": n, "s1": {}, "s2": {}}
+    record = {"area": AREA, "name": name, "n_parcels": n, "s1": {}, "s2": {}}
     periods = years(args.start, args.end)
 
     if not args.skip_s1:
         fc = add_water_fraction(to_ee_fc(gj))
-        region = stats_region(gj)
-        orbit, hist = pick_orbit(region, args.start, args.end)
-        log(f"雷达：各相对轨道影像数 {hist} → 选用 {orbit}")
+        bg_gj = geo.load_geojson(args.bg_geojson) if args.geojson else gj
+        region = stats_region(bg_gj)
+        if args.rel_orbit is not None:
+            orbit = int(args.rel_orbit)
+            log(f"[{name}] 雷达：指定相对轨道 {orbit}；海面背景范围取 {args.bg_geojson if args.geojson else '本名单'}")
+        else:
+            orbit, hist = pick_orbit(region, args.start, args.end)
+            log(f"雷达：各相对轨道影像数 {hist} → 选用 {orbit}")
         record["rel_orbit"] = orbit
         tasks = []
         for start, end, suf in periods:
-            desc = f"{AREA}_activity{suf}"
+            desc = f"{name}_activity{suf}"
             t = ee.batch.Export.table.toDrive(collection=activity_table(fc, start, end, region, orbit),
                                               description=desc, folder=args.drive_folder, fileFormat="CSV",
                                               selectors=["pid", "date", "lin_ratio", "bright_frac", "bg_db", "n_pix",
@@ -146,15 +167,15 @@ def main() -> None:
             tasks.append((desc, t))
             record["s1"][desc] = t.id
             log(f"已提交雷达 {desc}（{start} ~ {end}）：{t.id}")
-        save_tasks(record)
+        save_tasks(record, name)
         record["s1_states"] = wait_all(tasks, args.poll_min, args.max_hours, "雷达")
-        save_tasks(record)
+        save_tasks(record, name)
 
     fc2 = to_ee_fc(gj)
     region2 = stats_region(gj, pad_m=0)
     tasks = []
     for start, end, suf in periods:
-        desc = f"{AREA}_s2{suf}"
+        desc = f"{name}_s2{suf}"
         nimg = s2_collection(region2, start, end, C.S2_MONTHS).size().getInfo()
         t = ee.batch.Export.table.toDrive(collection=per_scene_table(fc2, start, end, region2, C.S2_MONTHS),
                                           description=desc, folder=args.drive_folder, fileFormat="CSV",
@@ -163,10 +184,10 @@ def main() -> None:
         tasks.append((desc, t))
         record["s2"][desc] = t.id
         log(f"已提交光学 {desc}（{start} ~ {end}，海带季 {nimg} 景）：{t.id}")
-    save_tasks(record)
+    save_tasks(record, name)
     record["s2_states"] = wait_all(tasks, args.poll_min, args.max_hours, "光学")
-    save_tasks(record)
-    log("全部结束。CSV 在 Drive 的 marine_trace 文件夹：jinpu_activity_<年>.csv、jinpu_s2_<年>.csv")
+    save_tasks(record, name)
+    log(f"全部结束。CSV 在 Drive 的 {args.drive_folder} 文件夹：{name}_activity_<年>.csv、{name}_s2_<年>.csv")
 
 
 if __name__ == "__main__":

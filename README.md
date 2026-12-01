@@ -228,6 +228,29 @@ python -m rs_verify.registry_parse --raw data/registry/dalian_jinpu/raw --out da
 同一组界址点多次公示只保留一块；滩涂底播 / 纯海底的标为卫星不可见（`raft_visible=False`）。
 不提取申请人姓名，地块用匿名编号 DL00001…。扫描件 PDF（没有文字层）暂不处理。
 
+### 11. 大连卫星筛查：开阔海对照组、补导、正式筛查
+
+正式导出（`dalian_export`，2026-12-01）用的是旧解析的 896 块。字母分块修复后重解析得到 900 块（多 4 块），
+编号整体后移；分析时一律按坐标换成新编号。
+
+```bash
+# a. 重解析放到单独文件夹（不覆盖本次导出用的名单）
+python -m rs_verify.registry_parse --raw data/registry/dalian_jinpu/raw --out data/registry/dalian_jinpu/registry_v2
+# b.（可选）Fu 2021 参考养殖区裁到金普新区，生成对照组时一起避开
+python -m rs_verify.import_reference_kmz --area jinpu --kmz "<全国 kmz 路径>"
+# c. 开阔海对照组（登记地块平移 2–5 km，外扩 1 km 无登记/参考养殖区，GEE 水体比例 ≥ 0.95，抽 300 块）
+#    + 新增地块 + 旧→新编号表 → data/registry/dalian_jinpu/control/
+python -m rs_verify.jinpu_control --project <PROJECT>
+# d. 补导（与正式导出同一雷达轨道、同一海面背景范围）
+python -m rs_verify.dalian_export --project <PROJECT> --geojson data/registry/dalian_jinpu/control/jinpu_extra.geojson \
+    --name jinpuext --rel-orbit 98 --not-before 2000-01-01T00:00:00+09:00
+# e. CSV 放到 data/activity/（jinpu_activity_*、jinpuext_activity_*）和 data/activity_s2/（jinpu_s2_*、jinpuext_s2_*），然后
+python -m rs_verify.jinpu_screen        # → outputs/jinpu_screen/（composite、两级名单、汇总 md）
+```
+
+门限直接用爱伦湾 v4（`outputs/v4_fusion/fusion_metrics.json`），不重调。对照组回答"大连空海面在两个证人上是什么水平"，
+汇总里另有按面积分档、按养殖方式、雷达去掉 12–2 月的敏感性。
+
 ### 诊断图
 
 ```bash
