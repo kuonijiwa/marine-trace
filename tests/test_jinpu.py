@@ -84,7 +84,8 @@ def _optical(pids, year, level, rng):
     return pd.DataFrame(rows)
 
 
-def test_screen_maps_ids_and_reports_controls(tmp_path):
+def _screened(tmp_path):
+    """对照组 + 补导 + 筛查跑一遍，返回 (筛查结果, 各路径)。"""
     v2p, oldp, _ = _world(tmp_path)
     J.run(v2p, oldp, None, tmp_path / "ctl", n_control=5, water_check=False)
     ex = geo.load_geojson(tmp_path / "ctl" / "jinpu_extra.geojson")
@@ -105,6 +106,13 @@ def test_screen_maps_ids_and_reports_controls(tmp_path):
     f = S.run(tmp_path / "out", metrics=tmp_path / "none.json", v2_path=v2p,
               extra_path=tmp_path / "ctl" / "jinpu_extra.geojson", map_path=tmp_path / "ctl" / "jinpu_pid_map.csv",
               act_dir=str(act_dir), s2_dir=str(s2_dir))
+    paths = dict(v2_path=v2p, extra_path=tmp_path / "ctl" / "jinpu_extra.geojson",
+                 map_path=tmp_path / "ctl" / "jinpu_pid_map.csv", s2_dir=str(s2_dir))
+    return f, paths
+
+
+def test_screen_maps_ids_and_reports_controls(tmp_path):
+    f, _ = _screened(tmp_path)
     par = f[f["kind"] == "parcel"]
     assert set(par["pid"]) == {f"DL{i:05d}" for i in range(1, 8)}  # 7 块可见地块（含新增 DL00003），底播不算
     assert (par.loc[par["pid"] == "DL00003", "decision"].iloc[1:] == "present").all()  # 新增地块来自补导
@@ -117,3 +125,28 @@ def test_screen_maps_ids_and_reports_controls(tmp_path):
     assert (ctl["level"] == "").all()
     md = (tmp_path / "out" / "jinpu_screen.md").read_text(encoding="utf-8")
     assert "开阔海对照组" in md and "按面积分档" in md and "DL00007" in md
+
+
+def test_visual_atlas_is_blind_and_complete(tmp_path):
+    from rs_verify import jinpu_visual as JV
+
+    _, paths = _screened(tmp_path)
+    calls = []
+
+    def fake_fetch(geom, date):
+        calls.append(date)
+        return np.full((64, 64, 3), 0.5)
+
+    od = tmp_path / "vis"
+    s = JV.run(None, od, tmp_path / "out" / "jinpu_composite.csv", fetch=fake_fetch, **paths)
+    cnt = s.groupby("group").size().to_dict()
+    assert cnt["control"] == 5 * 2 and cnt["listed"] == 6  # 空地 DL00007：2020 整改通知 + 2021–2025 吊销核查
+    assert cnt["parcel_present"] == 36  # 6 块在养地块 × 2020–2025 季，全部抽到（不足 40）
+    assert sorted(s["no"]) == list(range(1, len(s) + 1)) and len(calls) == len(s)
+    sheet = pd.read_csv(od / "jinpu_visual_sheet.csv")
+    assert list(sheet.columns) == ["no", "visual", "note"]  # 判读表里没有分组和结论
+    key = pd.read_csv(od / "jinpu_visual_key.csv")
+    assert {"pid", "group", "decision"} <= set(key.columns) and len(key) == len(s)
+    assert (od / "jinpu_visual_atlas.pdf").stat().st_size > 0
+    assert (od / "jinpu_visual_preview.jpg").stat().st_size <= 150_000
+    assert len(list(od.glob("jinpu_visual_page_*.jpg"))) == -(-len(s) // 36)
