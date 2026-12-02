@@ -150,3 +150,30 @@ def test_visual_atlas_is_blind_and_complete(tmp_path):
     assert (od / "jinpu_visual_atlas.pdf").stat().st_size > 0
     assert (od / "jinpu_visual_preview.jpg").stat().st_size <= 150_000
     assert len(list(od.glob("jinpu_visual_page_*.jpg"))) == -(-len(s) // 36)
+
+
+def test_visual_batch2_random_plus_repeats(tmp_path):
+    from rs_verify import jinpu_visual as JV
+
+    _, paths = _screened(tmp_path)
+    fake = lambda geom, date: np.full((32, 32, 3), 0.5)  # noqa: E731
+    JV.run(None, tmp_path / "vis", tmp_path / "out" / "jinpu_composite.csv", fetch=fake, **paths)
+    # 测试小世界里第一批已把全部登记地块年用完；只留对照 + 前 6 个登记地块年，给第二批留出随机池
+    k1 = pd.read_csv(tmp_path / "vis" / "jinpu_visual_key.csv", encoding="utf-8-sig")
+    k1 = pd.concat([k1[k1.group == "control"], k1[k1.group != "control"].head(6)])
+    k1.to_csv(tmp_path / "key1.csv", index=False, encoding="utf-8-sig")
+    s1 = k1
+    od = tmp_path / "vis2"
+    s2 = JV.run2(None, od, tmp_path / "out" / "jinpu_composite.csv", batch1_key=tmp_path / "key1.csv",
+                 n=5, n_repeat=3, fetch=fake, **paths)
+    rnd, rp = s2[s2.group == "random"], s2[s2.group == "repeat"]
+    assert len(rp) == 3 and len(rnd) <= 5 and s2["no"].min() == 301
+    assert set(rnd["kind"]) == {"parcel"} and rnd["year"].between(2020, 2025).all()
+    seen = set(zip(s1["pid"].astype(str), s1["year"]))
+    assert not any((p, y) in seen for p, y in zip(rnd["pid"], rnd["year"]))  # 不和第一批重复
+    b1 = s1.set_index("no")
+    for r in rp.itertuples():  # 重判用的是第一批的同一张图
+        assert b1.loc[int(r.repeat_of), "pid"] == r.pid and str(b1.loc[int(r.repeat_of), "date"])[:10] == str(r.date)[:10]
+    sheet = pd.read_csv(od / "jinpu_visual2_sheet.csv")
+    assert list(sheet.columns) == ["no", "visual", "note"]
+    assert (od / "jinpu_visual2_atlas.pdf").exists() and "repeat_of" in pd.read_csv(od / "jinpu_visual2_key.csv").columns
