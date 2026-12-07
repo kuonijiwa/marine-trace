@@ -1,4 +1,5 @@
 """大连本地标定：区分不了的证人被剔除（不参与判定），留下的证人按当地样本定门限；交叉验证不偷看测试折。"""
+import pytest
 import numpy as np
 import pandas as pd
 
@@ -53,7 +54,7 @@ def test_uninformative_witness_is_dropped_and_empties_found(tmp_path):
 
 
 def test_read_sheet_handles_xlsx_and_csv(tmp_path):
-    from openpyxl import Workbook
+    Workbook = pytest.importorskip("openpyxl").Workbook
 
     wb = Workbook()
     ws = wb.active
