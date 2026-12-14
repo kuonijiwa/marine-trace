@@ -86,10 +86,25 @@ def ailun_sample(comp_path=AILUN_COMP, labels=AILUN_HUMAN) -> pd.DataFrame:
     return v.merge(comp[["pid", "year", "m_sar", "tex_s2"]], on=["pid", "year"])
 
 
-def strip(ax, d: pd.DataFrame, col: str, rng) -> None:
+def axis_cap(values) -> float | None:
+    """一两个极端值把整行压扁时，返回截断上限（其余点的 99.5% 分位 × 1.15）；否则 None。"""
+    v = np.asarray(values, float)
+    v = v[np.isfinite(v)]
+    hi = np.nanpercentile(v, 99.5)
+    return hi * 1.15 if v.max() > 1.6 * hi else None
+
+
+def strip(ax, d: pd.DataFrame, col: str, rng, cap: float | None = None) -> None:
     for i, (lab, c) in enumerate([("yes", YES_C), ("no", NO_C)]):
         y = d.loc[d.visual == lab, col].dropna().to_numpy()
-        ax.scatter(i + rng.uniform(-0.18, 0.18, len(y)), y, s=6, color=c, alpha=0.45, lw=0, zorder=2)
+        x = i + rng.uniform(-0.18, 0.18, len(y))
+        over = (y > cap) if cap is not None else np.zeros(len(y), bool)
+        ax.scatter(x[~over], y[~over], s=6, color=c, alpha=0.45, lw=0, zorder=2)
+        if over.any():                       # 超出上限的点画成顶边上的空心三角，并标出个数和最大值
+            ax.scatter(x[over], np.full(over.sum(), cap), marker="^", s=14, facecolor="white", edgecolor=c,
+                       lw=0.8, zorder=3, clip_on=False)
+            ax.annotate(f"{int(over.sum())} off scale\n(max {y.max():.0f})", (i, cap), textcoords="offset points",
+                        xytext=(9, -3), fontsize=7, color=GREY, va="top")
         ax.plot([i - 0.28, i + 0.28], [np.median(y)] * 2, color="k", lw=1.6, zorder=3)
     ax.set_xticks([0, 1], ["Raft\nvisible", "No raft"])
     ax.set_xlim(-0.55, 1.55)
@@ -105,18 +120,19 @@ def fig3(ailun: pd.DataFrame, dalian: pd.DataFrame, th_ailun: dict, th_dalian: d
                                   "s2": (th_ailun["T_s2"], th_ailun["L_s2"])}, {"sar": True, "s2": True}),
             ("Dalian Jinpu", dalian, {w: (v["T"], v["L"]) for w, v in th_dalian["witness"].items()},
              {w: bool(v["keep"]) for w, v in th_dalian["witness"].items()})]
-    rows = [("sar", "m_sar", "Radar backscatter excess\n(annual median)"),
-            ("s2", "tex_s2", "Optical texture CV\n(best-5 kelp-season, 25th pct)")]
+    rows = [("sar", "m_sar", "Radar excess over sea\n(σ⁰ ×10⁻³, annual median)"),
+            ("s2", "tex_s2", "Optical texture CV\n(kelp season)")]
     for r, (w, col, ylab) in enumerate(rows):
+        cap = axis_cap(pd.concat([ailun[col], dalian[col]]))
         for c, (bay, d, th, keep) in enumerate(bays):
             ax = axes[r, c]
-            strip(ax, d, col, rng)
+            strip(ax, d, col, rng, cap)
             a, lo, hi = JL.auc_ci(d, col, n_boot=n_boot)
             if keep[w]:
                 T, L = th[w]
                 ax.axhline(T, color="k", lw=0.8, zorder=1)
                 ax.axhline(L, color="k", lw=0.8, ls=(0, (3, 2)), zorder=1)
-                note = f"AUC {a:.2f} ({lo:.2f}–{hi:.2f})\nused"
+                note = f"AUC {a:.2f} ({lo:.2f}–{hi:.2f})\nkept"
             else:
                 note = f"AUC {a:.2f} ({lo:.2f}–{hi:.2f})\nexcluded (lower bound ≤ {JL.AUC_MIN})"
             ax.text(0.98, 0.98, note, transform=ax.transAxes, ha="right", va="top", fontsize=8,
@@ -219,7 +235,7 @@ def fig6(par: pd.DataFrame, flags: pd.DataFrame, out: Path):
     surf = flags[~flags.culture.fillna("").str.contains("底播")]
     p = par[par.year.between(2020, 2025) & par.pid.astype(str).isin(surf.pid.astype(str))]
     tab = pd.crosstab(p.year, p.decision).reindex(columns=["absent", "review", "present"], fill_value=0)
-    share = 100 * tab.div(tab.sum(1), axis=0)
+    share = 100 * tab.div(tab.sum(axis=1), axis=0)
     bottom = np.zeros(len(share))
     for k, col, lab in [("absent", NO_C, "Not farmed"), ("review", "#d9d9d9", "Review"),
                         ("present", YES_C, "Farmed")]:
