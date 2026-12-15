@@ -213,8 +213,8 @@ def fig1(ailun_poly: pd.DataFrame, ailun_geoms: dict, dal_flags: pd.DataFrame, d
                       alpha=0.85, lw=0)
     b.legend(handles=[Patch(color=CAL_C, label=f"Reference, calibration ({(farm.split == 'calib').sum()})"),
                       Patch(color=TEST_C, label=f"Reference, test ({(farm.split == 'test').sum()})"),
-                      Line2D([], [], color="white", lw=0.8, label=f"Open sea ({len(sea)})")],
-             loc="lower left", fontsize=6.5, labelcolor="white", handlelength=1.2, borderaxespad=0.3)
+                      Patch(facecolor="none", edgecolor="#555555", lw=0.8, label=f"Open sea ({len(sea)})")],
+             loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=6.5, handlelength=1.2, ncol=1)
     b.set_title("Ailun Bay (calibration and test)")
     scalebar(b, 2, np.mean(b.get_ylim()), loc=(0.62, 0.92))
     panel(b, "b", dx=-0.3)
@@ -230,10 +230,10 @@ def fig1(ailun_poly: pd.DataFrame, ailun_geoms: dict, dal_flags: pd.DataFrame, d
     n_par = len(dal_geoms) - n_ct
     c.legend(handles=[Patch(color="#FEE08B", label=f"Registered, surface culture ({n_par - len(bottom)})"),
                       Patch(color="#F46D43", label=f"Registered, surface + bottom ({len(bottom)})"),
-                      Line2D([], [], color="white", lw=0.8, label=f"Open-sea controls ({n_ct})")],
-             loc="lower right", fontsize=6.5, labelcolor="white", handlelength=1.2, borderaxespad=0.3)
+                      Patch(facecolor="none", edgecolor="#555555", lw=0.8, label=f"Open-sea controls ({n_ct})")],
+             loc="upper center", bbox_to_anchor=(0.5, -0.1), fontsize=6.5, handlelength=1.2, ncol=1)
     c.set_title("Dalian Jinpu (registry test)")
-    scalebar(c, 10, np.mean(c.get_ylim()), loc=(0.06, 0.92))
+    scalebar(c, 10, np.mean(c.get_ylim()), loc=(0.06, 0.84))
     panel(c, "c", dx=-0.25)
     p = out / "fig1_sites.png"
     fig.savefig(p)
@@ -268,7 +268,7 @@ def fig2(case: pd.DataFrame, th: dict, chips: dict, geom: dict, out: Path):
     (d) 色块下方 S = 单年疑似无筏复核名单，P = 持续低信号优先核查名单（图注说明）。"""
     style()
     fig = plt.figure(figsize=(WIDTH, 2.1))
-    gs = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1.45, 1.3], wspace=0.5)
+    gs = fig.add_gridspec(1, 4, width_ratios=[1, 1, 1.45, 1.3], wspace=0.62)
     yrs = sorted(chips)
     for i, y in enumerate(yrs[:2]):
         ax = fig.add_subplot(gs[0, i])
@@ -281,6 +281,7 @@ def fig2(case: pd.DataFrame, th: dict, chips: dict, geom: dict, out: Path):
         ax.set_xlim(ext[0], ext[1])
         ax.set_ylim(ext[2], ext[3])
         ax.set_aspect(1 / np.cos(np.deg2rad((ext[2] + ext[3]) / 2)))
+        ax.set_anchor("N")
         ax.set_xticks([])
         ax.set_yticks([])
         for sp in ax.spines.values():
@@ -305,13 +306,13 @@ def fig2(case: pd.DataFrame, th: dict, chips: dict, geom: dict, out: Path):
         if lv:
             ax.text(i + 0.45, 0.3, "P" if "persistent" in lv else "S", ha="center", va="top", fontsize=7)
     ax.set_xlim(-0.1, len(case))
-    ax.set_ylim(-0.9, 1.5)
+    ax.set_ylim(0.05, 1.5)
     ax.set_xticks(np.arange(len(case)) + 0.45, [f"'{str(y)[2:]}" for y in case.year])
     ax.set_yticks([])
     ax.spines["left"].set_visible(False)
     ax.set_title("(d) Decision and list", fontweight="bold")
     ax.legend(handles=[Patch(color=DEC_C[k], label=DEC_LABEL[k]) for k in ("present", "review", "absent")],
-              loc="lower center", bbox_to_anchor=(0.5, -0.02), ncol=3, fontsize=6.5, handlelength=0.9,
+              loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=3, fontsize=6.5, handlelength=0.9,
               columnspacing=0.5, handletextpad=0.3)
     p = out / "fig2_workflow.png"
     fig.savefig(p)
